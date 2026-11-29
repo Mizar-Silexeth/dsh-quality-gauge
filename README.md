@@ -2,7 +2,7 @@
 
 > **DSH 执行质量评估（L1 确定性指标）** —— 每轮与会话的工具执行质量，零额外 LLM 成本。
 
-![License](https://img.shields.io/github/license/windy-0-0/dsh-quality-gauge?style=flat-square)
+![License](https://img.shields.io/github/license/Mizar-Silexeth/dsh-quality-gauge?style=flat-square)
 
 ## 指标（全部为日志纯函数，可回放、可复现、抗提示注入）
 

@@ -2,7 +2,7 @@
 
 > **Execution-quality evaluation for DSH agents (L1 deterministic metrics)** — per-turn and per-session tool-execution quality with **zero extra LLM cost**.
 
-![License](https://img.shields.io/github/license/windy-0-0/dsh-quality-gauge?style=flat-square)
+![License](https://img.shields.io/github/license/Mizar-Silexeth/dsh-quality-gauge?style=flat-square)
 
 [English](README_EN.md) | [中文](README.md)
 
