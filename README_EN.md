@@ -44,7 +44,7 @@ All counters are computed from `turn/start`, `tool/call`, and `tool/result` even
 ## Install
 
 ```bash
-npm install dsh-quality-gauge
+dsh plugin --profile web add github:Mizar-Silexeth/dsh-quality-gauge
 # add the package to your profile bundles and restart DSH
 ```
 
