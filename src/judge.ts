@@ -261,7 +261,7 @@ export function registerJudge(ctx: any, config: JudgeConfig): void {
         model: config.judgeModel,
         messages: [createUserMessage({
           content: [{ type: 'text', text: user }],
-          source: { kind: 'plugin' as const, plugin: 'dsh-quality-gauge' },
+          source: { kind: "dsh-quality-gauge" as const, plugin: 'dsh-quality-gauge' },
         })],
         system,
         maxTokens: 300,

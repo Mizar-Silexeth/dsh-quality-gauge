@@ -41,23 +41,136 @@ interface QualityView {
   }
 }
 
+/**
+ * 共享的按会话 / 按消息轮询器（2026-10-29，本机新增 —— 修「发消息 / 开会话有时很慢」前端侧根因）。
+ *
+ * 旧实现让**每个**订阅组件各开一条 `setInterval`：本插件往
+ * `conversation.chat.assistant-actions` 注册了 TurnQuality，而那个槽是**每条回答一份**，
+ * 于是长会话里 3 秒档与 10 秒档的定时器数量 = 回答条数。它们全打同一批端点，
+ * 而浏览器对同一 origin 只有 6 条 HTTP/1.1 连接（页面还常驻 2 条 SSE，实际只剩 4 条），
+ * 这些重复请求会与 session/list、session/prompt 抢队列 —— 用户观感就是「点了要等」。
+ *
+ * 现在：同一 key 只有一条轮询链（引用计数 + 单飞 + 页面不可见时暂停），语义不变。
+ */
+type QualityListener = (view: QualityView | null) => void
+
+interface PollEntry<T> {
+  readonly key: string
+  readonly url: string
+  intervalMs: number
+  readonly listeners: Set<(value: T | null) => void>
+  last: T | null
+  timer: ReturnType<typeof setTimeout> | null
+  inflight: boolean
+  /** 连续「数据没变」的次数（用于空闲退避） */
+  unchanged: number
+  /** 上一次数据的指纹 */
+  fingerprint: string
+  /** 响应 → 取值（失败返回 null/undefined 时保留上一次） */
+  readonly select: (json: any) => T | null | undefined
+}
+
+const pollEntries = new Map<string, PollEntry<any>>()
+let visibilityHooked = false
+
+function hookVisibility(): void {
+  if (visibilityHooked || typeof document === 'undefined') return
+  visibilityHooked = true
+  document.addEventListener('visibilitychange', () => {
+    for (const entry of pollEntries.values()) {
+      if (document.visibilityState === 'visible') schedule(entry)
+      else stopTimer(entry)
+    }
+  })
+}
+
+function stopTimer(entry: PollEntry<any>): void {
+  if (entry.timer !== null) { clearTimeout(entry.timer); entry.timer = null }
+}
+
+function schedule(entry: PollEntry<any>): void {
+  stopTimer(entry)
+  if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
+  if (entry.listeners.size === 0) return
+  // 空闲退避：连着几次数据没变就放慢（3s → 12s，10s → 30s），变回原速。静置会话无新信息可展示。
+  const base = Math.max(800, entry.intervalMs)
+  const delay = entry.unchanged > 2 ? Math.max(base * 4, 12000) : base
+  entry.timer = setTimeout(() => { void fire(entry) }, delay)
+}
+
+async function fire(entry: PollEntry<any>): Promise<void> {
+  entry.timer = null
+  if (entry.listeners.size === 0) return
+  if (entry.inflight) { schedule(entry); return }
+  entry.inflight = true
+  try {
+    const r = await fetch(entry.url)
+    if (r.ok) {
+      const d = await r.json()
+      if (d && d.ok) {
+        const selected = entry.select(d)
+        if (selected !== undefined) {
+          const fingerprint = JSON.stringify(selected ?? null).slice(0, 200)
+          entry.unchanged = fingerprint === entry.fingerprint ? entry.unchanged + 1 : 0
+          entry.fingerprint = fingerprint
+          entry.last = selected
+          for (const listener of entry.listeners) listener(selected)
+        } else {
+          // 评委尚未打分（judgments 空数组）：这一轮也算「没有新信息」，参与空闲退避，
+          // 否则 10 秒档会对着一个空结果永久轮询（实测空闲 60 秒里 40 条请求全是它）。
+          entry.unchanged += 1
+        }
+      }
+    }
+  } catch { /* 网络抖动：下一拍自然重试 */ } finally {
+    entry.inflight = false
+    schedule(entry)
+  }
+}
+
+function subscribe<T>(
+  key: string,
+  url: string,
+  intervalMs: number,
+  select: (json: any) => T | null | undefined,
+  listener: (value: T | null) => void,
+): () => void {
+  hookVisibility()
+  let entry = pollEntries.get(key)
+  if (entry === undefined) {
+    entry = {
+      key, url, intervalMs, listeners: new Set<(value: any) => void>(), last: null,
+      timer: null, inflight: false, unchanged: 0, fingerprint: '', select,
+    }
+    pollEntries.set(key, entry)
+  }
+  entry.intervalMs = Math.min(entry.intervalMs || intervalMs, intervalMs)
+  entry.listeners.add(listener as (value: any) => void)
+  listener(entry.last as T | null)
+  void fire(entry)
+  return () => {
+    const current = pollEntries.get(key)
+    if (current === undefined) return
+    current.listeners.delete(listener as (value: any) => void)
+    if (current.listeners.size === 0) {
+      stopTimer(current)
+      pollEntries.delete(key)
+    }
+  }
+}
+
 function useQualityView(sessionId: string | undefined, intervalMs: number): QualityView | null {
   const [data, setData] = React.useState<QualityView | null>(null)
   React.useEffect(() => {
     if (sessionId === undefined || sessionId === null || sessionId === '') { setData(null); return }
-    let alive = true
-    const poll = () => {
-      fetch('/dsh-quality-gauge/api/status?sessionId=' + encodeURIComponent(String(sessionId)))
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d) => {
-          if (alive && d && d.ok && d.data) setData(d.data as QualityView)
-          else if (alive && d && d.ok && d.data === null) setData(null)
-        })
-        .catch(() => {})
-    }
-    poll()
-    const id = setInterval(poll, intervalMs)
-    return () => { alive = false; clearInterval(id) }
+    const id = String(sessionId)
+    return subscribe<QualityView>(
+      'status|' + id,
+      '/dsh-quality-gauge/api/status?sessionId=' + encodeURIComponent(id),
+      intervalMs,
+      (d) => ((d.data ?? null) as QualityView | null),
+      setData,
+    )
   }, [sessionId, intervalMs])
   return data
 }
@@ -66,20 +179,14 @@ function useJudgment(messageId: unknown): any | null {
   const [judge, setJudge] = React.useState<any | null>(null)
   React.useEffect(() => {
     if (!messageId) { setJudge(null); return }
-    let alive = true
-    const poll = () => {
-      fetch('/dsh-quality-gauge/api/judgments?messageId=' + encodeURIComponent(String(messageId)))
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d) => {
-          if (alive && d && d.ok && Array.isArray(d.judgments) && d.judgments.length > 0) {
-            setJudge(d.judgments[d.judgments.length - 1])
-          }
-        })
-        .catch(() => {})
-    }
-    poll()
-    const id = setInterval(poll, 10000)
-    return () => { alive = false; clearInterval(id) }
+    const id = String(messageId)
+    return subscribe<any>(
+      'judge|' + id,
+      '/dsh-quality-gauge/api/judgments?messageId=' + encodeURIComponent(id),
+      10000,
+      (d) => (Array.isArray(d.judgments) && d.judgments.length > 0 ? d.judgments[d.judgments.length - 1] : undefined),
+      setJudge,
+    )
   }, [messageId])
   return judge
 }
@@ -162,7 +269,4 @@ export function apply(ctx: any): void {
   ctx.effect(() => ctx.slots.inject('conversation.session.header.utilities', () =>
     ctx.slots.register({ name: "conversation.session.header.utilities", id: "dsh-quality-total", order: 61, label: () => "执行质量" }, TotalQuality),
   ), 'dsh-quality-gauge: header total')
-  ctx.effect(() => ctx.slots.inject('conversation.input.dock', () =>
-    ctx.slots.register({ name: "conversation.input.dock", id: "dsh-quality-latest", order: 36, label: () => "执行质量" }, LatestTurnQuality),
-  ), 'dsh-quality-gauge: latest turn')
 }

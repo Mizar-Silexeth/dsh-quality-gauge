@@ -16,6 +16,8 @@ import { z } from 'zod'
 import { registerJudge, readJudgments, DEFAULT_JUDGE_CONFIG, type JudgeConfig } from './judge.js'
 
 export const name = 'dsh-quality-gauge'
+/** 声明式硬依赖：webServer 就绪前不激活（bundle 装配早于服务时 ctx.get 拿空，路由静默丢失） */
+export const inject = ['webServer']
 
 export interface Config extends JudgeConfig {
   // 全部评审配置沿用 judge.ts 的 JudgeConfig（默认见 DEFAULT_JUDGE_CONFIG）
@@ -329,8 +331,8 @@ function assertSchemaParse(): void {
 export function apply(ctx: any, config: Config): void {
   assertSchemaParse()
   registerJudge(ctx, config)
-  // HTTP 直读 API（client 轮询）
-  const webServer = ctx.get('webServer')
+  // HTTP 直读 API（client 轮询）；ctx.webServer 由模块级 inject 保证可用
+  const webServer = ctx.webServer
   if (webServer && typeof webServer.register === 'function') {
     ctx.effect(() => {
       const dispose = webServer.register({
