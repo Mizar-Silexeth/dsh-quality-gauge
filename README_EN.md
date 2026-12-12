@@ -45,7 +45,7 @@ All counters are computed from `turn/start`, `tool/call`, and `tool/result` even
 
 ```bash
 npm install dsh-quality-gauge
-# add to profile bundles and restart; or hot-assemble with plugin-injector
+# add the package to your profile bundles and restart DSH
 ```
 
 ## Roadmap
