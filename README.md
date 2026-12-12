@@ -30,7 +30,7 @@
 ```bash
 # 官方安装路径（npm 上的同名包不是本项目，请勿用它安装）
 dsh plugin --profile web add github:Mizar-Silexeth/dsh-quality-gauge
-# 加入 profile bundles 重启；或 dsh-super-injector 热装配
+# 加入 profile bundles 重启；或 plugin-injector 热装配
 ```
 
 ## Roadmap
